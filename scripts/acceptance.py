@@ -48,8 +48,12 @@ ANCHOR_EXPECT: Dict[str, Dict[str, Dict[str, float]]] = {
                           "sharpe": -0.129, "max_drawdown": 0.0308},
     },
     "i.DCE": {
-        "full_window": {"num_fills": 235, "total_return": -0.0089,
-                        "sharpe": -0.465, "max_drawdown": 0.0127},
+        # full_window 为「当前全窗口」动态参考，随本地数据扩展维护：
+        # 基线 235 对应 akshare_cache/i_DCE_D.csv 止于 2026-07-27（§8.2 时点）。
+        # 数据扩展至 2026-09-30 后，多出的 ~46 个交易日产生 +10 笔，稳定复现 245
+        # （手动 --runs 1 与验收子进程均一致，见 §8.3 ②→③ 同源规律）。
+        "full_window": {"num_fills": 245, "total_return": -0.0093,
+                        "sharpe": -0.480, "max_drawdown": 0.0131},
         "anchor_window": {"num_fills": 235, "total_return": -0.0089,
                           "sharpe": -0.465, "max_drawdown": 0.0127},
     },

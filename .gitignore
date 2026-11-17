@@ -43,8 +43,6 @@ tests/**/*.log
 .tmp_test/
 .DS_Store
 Thumbs.db
-nul
-
 # ================= 打包临时 =================
 *.spec.bak
 # 由 futures_qt.spec 在打包时根据 futures_quant.__version__ 自动生成的版本资源文件
@@ -110,8 +108,35 @@ data/akshare_cache/
 # - `build_tools` / `packaging` 未动：同类缺陷（build_tools/secret_scan.py 被 pre-commit 引用）
 #   已记录，待确认后再改；`packaging/` 另有上方锚定规则 `/packaging/` 兜底。
 build_tools
-packaging
 /data/
 futures_quant
 tests
 docs
+
+# ================= Windows 保留设备名（防误建，不入库）=================
+# Windows 将 CON/PRN/AUX/NUL/COM1-9/LPT1-9 保留为设备名，误建后 git 无法正常
+# 追踪与删除，从其他系统拷贝或脚本误写都可能产生。
+# 锚定仓库根（遵循精确锚定原则，避免裸规则误伤任意层级同名合法文件）。
+# 注：gitignore 匹配区分大小写，此处按小写列出（常见误建形态）。
+/con
+/prn
+/aux
+/nul
+/com1
+/com2
+/com3
+/com4
+/com5
+/com6
+/com7
+/com8
+/com9
+/lpt1
+/lpt2
+/lpt3
+/lpt4
+/lpt5
+/lpt6
+/lpt7
+/lpt8
+/lpt9

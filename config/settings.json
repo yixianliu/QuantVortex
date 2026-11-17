@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "ui": { "theme": "dark" },
+  "ui": { "theme": "light" },
   "data": {
     "source": "sina",
     "sina_cache_dir": "data/sina_cache",
