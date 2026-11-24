@@ -82,6 +82,8 @@ tests/_*.txt
 tests/_*.out
 tests/e2e/archived_logs/
 tests/e2e/*.png
+# e2e 改版验证的运行期日志（非测试资产，勿随基线入库）
+tests/e2e/redesign_log.txt
 outputs/
 
 # 安全删除守卫的探针文件（utils/redact 与 storage 会反复 touch）
@@ -107,11 +109,13 @@ data/akshare_cache/
 #   tools/ 内无运行期产物，仅 __pycache__/ 是生成物，已被上方全局规则覆盖。
 # - `build_tools` / `packaging` 未动：同类缺陷（build_tools/secret_scan.py 被 pre-commit 引用）
 #   已记录，待确认后再改；`packaging/` 另有上方锚定规则 `/packaging/` 兜底。
+# 2026-11-24 复核：上方纳管决定写明三条裸规则已移除，但本段实际仍残留
+#   `futures_quant` / `tests` / `docs` 三行（疑为回退/误恢复），导致源码 0 受控。
+#   本次经用户授权再次移除，并随源码基线提交纳入版本管理。
 build_tools
 /data/
-futures_quant
-tests
-docs
+/docs/user_guide.md
+/docs/changes_summary.md
 
 # ================= Windows 保留设备名（防误建，不入库）=================
 # Windows 将 CON/PRN/AUX/NUL/COM1-9/LPT1-9 保留为设备名，误建后 git 无法正常

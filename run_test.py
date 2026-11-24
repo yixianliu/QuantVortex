@@ -1,13 +1,15 @@
 #!/usr/bin/env python
-import os, sys
+"""Run integration tests directly."""
+import sys
+sys.path.insert(0, r'd:\PythonProject\QuantVortex')
 
-os.chdir(r"D:\PythonProject\QuantVortex")
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ["CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR"] = "D:/PythonProject/QuantVortex/.pytest_tmp/sd-state"
-os.environ["QUANTVORTEX_NO_PERSIST"] = "1"
+from futures_quant.tests.test_integration import *
 
-sys.path.insert(0, r".")
-from tests.e2e.test_market_sentiment import main
+import pytest
 
-exit_code = main()
-sys.exit(exit_code)
+if __name__ == "__main__":
+    exit_code = pytest.main([
+        r'd:\PythonProject\QuantVortex\futures_quant\tests\test_integration.py',
+        '-v', '--tb=short', '-p', 'no:anyio'
+    ])
+    sys.exit(exit_code)

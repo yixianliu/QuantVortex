@@ -2,7 +2,7 @@
 
 覆盖四类验证，全部在仓库根目录可复现，不引入第三方依赖：
 
-1. 单元测试      ``python -m pytest tests/unit``
+1. 单元测试      ``python -m pytest tests/unit``（按文件分片执行，抗 Qt 偶发崩溃）
 2. e2e 测试      ``python -m pytest tests/e2e``（可用 ``--e2e-skip`` / ``--quick`` 跳过）
 3. 回测锚点等价  ``scripts/perf_probe.py --section anchor``，比对 docs/diagnosis/phase2_perf_fix.md §8.2
 4. 性能门槛      ``scripts/perf_probe.py --section backtest/indicators"``，比对 outputs/perf_baseline.md
@@ -179,7 +179,10 @@ def _parse_junit(path: Path) -> Optional[Dict[str, Any]]:
         node = f"{tc.get('classname', '')}::{tc.get('name', '')}".strip(":")
         msg = (bad.get("message") or "").strip().splitlines()
         cases.append(f"{node}{(' — ' + msg[0]) if msg else ''}")
-    return {"passed": max(0, total - failed - errors - skipped), "failed": failed,
+    # total 必须回传：分片执行器（_unit_item_chunked）以 jr.get("total")
+    # 判断 junit 结果是否有效，缺失会把正常落盘的结果全部误判为子进程崩溃。
+    return {"total": total,
+            "passed": max(0, total - failed - errors - skipped), "failed": failed,
             "errors": errors, "skipped": skipped,
             "secs": float(secs) if secs else None, "failed_cases": cases}
 
@@ -199,16 +202,28 @@ def _pytest_item(name: str, target: str, timeout: int) -> Dict[str, Any]:
     tag = "unit" if "unit" in target else "e2e"
     junit = OUT_DIR / f".acceptance_junit_{tag}.xml"
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    # 关键修复：先删除残留 XML。pytest 仅在会话正常结束时写 junitxml，若子进程
+    # 中途崩溃（如 Windows 上 Qt 用例 access violation），旧文件会被静默复用，
+    # 导致判定数据来自历史运行（实测曾把 8 天前的 3 个已修失败当成本轮结果）。
+    try:
+        junit.unlink(missing_ok=True)
+    except OSError:
+        pass
     code, out, secs = _run(
         [sys.executable, "-m", "pytest", target, "-q", "--tb=line", "-rf",
          f"--junitxml={junit}"], timeout)
 
     parsed = _parse_pytest(out)
     jr = _parse_junit(junit)
+    stale_note = ""
     if jr:
         parsed.update(jr)
         if jr.get("secs"):
             secs = float(jr["secs"])
+    elif code == -9 or code != 0:
+        # XML 缺失且子进程异常退出：判定数据只能来自控制台（可能不完整），显式标注
+        stale_note = ("\n注意：本轮 junitxml 缺失（子进程崩溃或超时），"
+                      "以下数字来自控制台解析，可能不完整；请单独重跑该步骤。")
     total = parsed["passed"] + parsed["failed"] + parsed["errors"]
     metrics = (f"通过 {parsed['passed']} / 失败 {parsed['failed']} / "
                f"错误 {parsed['errors']} / 跳过 {parsed['skipped']} · {secs:.2f}s")
@@ -226,10 +241,110 @@ def _pytest_item(name: str, target: str, timeout: int) -> Dict[str, Any]:
             detail += "\n失败用例：\n" + "\n".join(f"- {c}" for c in cases)
         if not cases:
             detail += "\n末尾输出：\n" + _tail(out, 10)
+        detail += stale_note
         return {"name": name, "status": FAIL, "metrics": metrics,
                 "detail": detail, "seconds": secs}
     return {"name": name, "status": PASS, "metrics": metrics,
             "detail": "全部用例通过", "seconds": secs}
+
+
+# ---------------------------------------------------------------------------
+# 2b. 单元测试分片执行（抗 Qt 偶发进程级崩溃）
+# ---------------------------------------------------------------------------
+# 背景：tests/unit 含大量 PyQt6 用例，QGestureManager 手势累积可致 Qt 堆损坏，
+# 整目录单次 pytest 存在偶发进程级崩溃（实测同一代码基线：昨日全量通过、今日
+# 25% 处崩溃），崩溃时 junitxml 不落盘、判定失真。本函数按文件分片执行：
+#   ① 每片独立子进程 + 独立 junitxml，单片崩溃只损失该片；
+#   ② 崩溃片自动重试一次（崩溃点非确定性，重试大概率通过）；
+#   ③ 二次仍崩溃则逐文件二分定位，把崩溃文件名如实写入报告（可行动）；
+#   ④ 全部结果按用例聚合，与单次运行的判定语义完全一致（0 失败 0 错误才算绿）。
+_CHUNK_SIZE = 12  # 每片文件数：93 个文件 → 8 片，进程启动开销可忽略
+
+
+def _junit_run_files(files: List[Path], junit: Path, timeout: int):
+    """对给定测试文件列表跑一次 pytest，返回 (exit_code, stdout, 解析结果或 None)。"""
+    if junit.exists():
+        try:
+            junit.unlink()
+        except OSError:
+            pass
+    code, out, _ = _run(
+        [sys.executable, "-m", "pytest", *[str(f) for f in files],
+         "-q", "--tb=line", "-rf", f"--junitxml={junit}"], timeout)
+    return code, out, _parse_junit(junit)
+
+
+def _unit_item_chunked() -> Dict[str, Any]:
+    """分片跑 tests/unit 并聚合判定（详见上方背景注释）。"""
+    name = "单元测试"
+    target_dir = ROOT / "tests" / "unit"
+    files = sorted(target_dir.glob("test_*.py"))
+    if not files:
+        return {"name": name, "status": FAIL, "metrics": "未收集到测试文件",
+                "detail": f"目录不存在或无 test_*.py：{target_dir}", "seconds": 0.0}
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    agg = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+    failed_cases: List[str] = []
+    crash_files: List[str] = []
+    secs_total = 0.0
+    budget = T_UNIT  # 总预算沿用原单测超时
+
+    def _consume(jr: Dict[str, Any], out: str) -> None:
+        nonlocal secs_total
+        for k in agg:
+            agg[k] += int(jr.get(k) or 0)
+        if jr.get("secs"):
+            secs_total += float(jr["secs"])
+        failed_cases.extend(jr.get("failed_cases") or [])
+        if not jr.get("total"):
+            failed_cases.append(f"(控制台尾行)\n{_tail(out, 6)}")
+
+    chunks = [files[i:i + _CHUNK_SIZE] for i in range(0, len(files), _CHUNK_SIZE)]
+    for ci, chunk in enumerate(chunks):
+        if secs_total > budget:
+            crash_files.append(f"（总超时预算 {budget}s 用尽，剩余 {len(chunks)-ci} 片未跑）")
+            break
+        jf = OUT_DIR / f".acceptance_junit_unit_c{ci}.xml"
+        code, out, jr = _junit_run_files(chunk, jf, min(600, budget))
+        if jr and jr.get("total"):
+            _consume(jr, out)
+            continue
+        # 该片崩溃/未落盘 → 重试一次
+        code, out, jr = _junit_run_files(chunk, jf, min(600, budget))
+        if jr and jr.get("total"):
+            _consume(jr, out)
+            continue
+        # 二次仍崩溃 → 逐文件定位崩溃文件
+        for f in chunk:
+            code1, out1, jr1 = _junit_run_files([f], jf, min(300, budget))
+            if jr1 and jr1.get("total"):
+                _consume(jr1, out1)
+            else:
+                crash_files.append(f.name)
+
+    total = agg["passed"] + agg["failed"] + agg["errors"]
+    metrics = (f"通过 {agg['passed']} / 失败 {agg['failed']} / "
+               f"错误 {agg['errors']} / 跳过 {agg['skipped']} · {secs_total:.2f}s")
+    if crash_files:
+        detail = ("退化：以下文件子进程崩溃（junitxml 未落盘，重试与逐文件定位后仍失败）：\n"
+                  + "\n".join(f"- {c}" for c in crash_files[:15]))
+        return {"name": name, "status": FAIL, "metrics": metrics,
+                "detail": detail, "seconds": secs_total}
+    if agg["failed"] or agg["errors"]:
+        detail = (f"退化：失败 {agg['failed']} / 错误 {agg['errors']} "
+                  f"（基线为 0 失败 0 错误）。")
+        if failed_cases:
+            detail += "\n失败用例：\n" + "\n".join(f"- {c}" for c in failed_cases[:15])
+        return {"name": name, "status": FAIL, "metrics": metrics,
+                "detail": detail, "seconds": secs_total}
+    if total == 0:
+        return {"name": name, "status": FAIL, "metrics": "未收集到用例",
+                "detail": "分片执行后仍无任何用例结果，环境或收集异常。",
+                "seconds": secs_total}
+    return {"name": name, "status": PASS, "metrics": metrics,
+            "detail": f"分片执行 {len(chunks)} 片全部正常，无崩溃无失败。",
+            "seconds": secs_total}
 
 
 # ---------------------------------------------------------------------------
@@ -591,7 +706,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"        {ln}")
 
     steps: List[Tuple[str, Any]] = [
-        ("单元测试", lambda: _pytest_item("单元测试", "tests/unit", T_UNIT)),
+        ("单元测试", _unit_item_chunked),
         ("e2e 测试",
          lambda: ({"name": "e2e 测试", "status": SKIP, "metrics": "已跳过", "seconds": 0.0,
                    "detail": "由 --quick / --e2e-skip 跳过（基线 221 项通过）"}
