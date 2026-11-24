@@ -2350,7 +2350,13 @@ class PredictPage(BasePage):
                 self.op_score.setText(f"{top['score']:.1f}")
                 pu = top.get("pu", 0.5)
                 ai_dir = "偏多" if pu >= 0.55 else ("偏空" if pu <= 0.45 else "中性")
-                ai_col = "#22c55e" if pu >= 0.55 else ("#ef4444" if pu <= 0.45 else "#f59e0b")
+                # 数据准确性修复：红涨绿跌（偏多=up红/偏空=down绿），
+                # 原硬编码绿多红空与选品排行列（screening_page）口径相反。
+                ai_col = (
+                    pal()["up"]
+                    if pu >= 0.55
+                    else (pal()["down"] if pu <= 0.45 else pal()["warning"])
+                )
                 self.op_ai_dir.setText(f"<span style='color:{ai_col}'>{ai_dir}</span>")
                 self.op_ai_dir.setTextFormat(Qt.TextFormat.RichText)
             else:
@@ -2874,9 +2880,12 @@ class PredictPage(BasePage):
                     r2 = v.get("rate")
                     if r2 is None:
                         continue
+                    # 数据准确性修复：v 是 {hits, total, rate} 字典，
+                    # 旧写法对 dict 做浮点格式化必抛 ValueError，
+                    # 导致整个预测解读面板渲染失败；此列语义为命中次数。
                     b_rows += (
                         f"<tr><td>{k2}</td>"
-                        f"<td style='padding:4px;text-align:right;'>{v:.2f}</td>"
+                        f"<td style='padding:4px;text-align:right;'>{v.get('hits', 0)}</td>"
                         f"<td style='padding-left:8px;color:{_rc(r2)}'>{r2*100:.0f}%</td>"
                         f"<td>({v['total']}次)</td></tr>"
                     )

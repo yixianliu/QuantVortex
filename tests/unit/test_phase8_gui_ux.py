@@ -650,3 +650,67 @@ def test_backtest_result_tabs_common_first_with_tips(qapp):
         _gc.collect()
         qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
         qapp.processEvents()
+
+
+# ─────────────────────────────────────────────────────────────
+# 8. 第 9 期数据准确性：指标表按单位口径格式化（弃 abs<1 启发式）
+# ─────────────────────────────────────────────────────────────
+
+def test_fill_metrics_uses_key_unit_not_abs_heuristic(qapp):
+    """回测指标表格式化必须按指标键分类，杜绝比率误加 % / 大额亏损丢 %。
+
+    旧实现 `abs(val) < 1 → 按小数百分比化` 会把 sharpe=0.85 显示成
+    "85.00%"（比率被当收益率）、把 total_return=-1.2（亏超 100%）显示成
+    "-1.20"（丢 %）。修复后按 _METRIC_PCT_KEYS / _RATIO_KEYS / _INT_KEYS
+    分类，未知键保守按数值千分位展示。
+    """
+    from unittest.mock import MagicMock
+    from futures_quant.ui.backtest_page import BacktestPage
+
+    mdm = MagicMock()
+    mdm.universe = [("rb", "螺纹钢", 1, "SHFE", 1000, 1.0)]
+    page = BacktestPage(mdm, None, None, None)
+    try:
+        page._fill_metrics({
+            "total_return": -1.2, "sharpe": 0.85, "profit_factor": 0.9,
+            "win_rate": 0.452, "num_fills": 231, "start_equity": 500000.0,
+        })
+        rows = {
+            page.metric_tbl.item(i, 0).text(): page.metric_tbl.item(i, 1).text()
+            for i in range(page.metric_tbl.rowCount())
+        }
+        assert rows["总收益率"] == "-120.00%", rows
+        assert rows["夏普比率"] == "0.85", rows
+        assert rows["盈亏比"] == "0.90", rows
+        assert rows["胜率"] == "45.20%", rows
+        assert rows["成交笔数"] == "231", rows
+        assert rows["初始资金"] == "500,000.00", rows
+    finally:
+        page.close()
+        page.deleteLater()
+        from PyQt6.QtCore import QEvent as _QE
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()
+        import gc as _gc
+        _gc.collect()
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()
+
+
+def test_pnl_color_direction_consistent():
+    """红涨绿跌口径必须全站一致（up=红涨、down=绿跌），禁反向取色。
+
+    第 9 期修复的三处反向点（回测 KPI 最优收益 chip、速览 AI 方向、
+    选品详情卡）用源码级断言锁定：不得再出现「正收益取 down 色」
+    的写法；涨跌方向着色一律 up≥0 / down<0。
+    """
+    src_bt = _src("backtest_page.py")
+    assert 'p["down"] if (tr or 0) >= 0' not in src_bt
+    assert 'p["up"] if (tr or 0) >= 0' in src_bt
+    src_scr = _src("screening_page.py")
+    assert 'exp_color = "#22c55e" if ai_exp >= 0' not in src_scr
+    assert "_pal[\"up\"] if ai_exp >= 0" in src_scr
+    src_pg = _src("pages.py")
+    assert 'ai_col = "#22c55e" if pu >= 0.55' not in src_pg
+    # 分桶统计 dict 格式化必崩点已修（v 是 {hits,total,rate}）
+    assert "{v:.2f}" not in src_pg

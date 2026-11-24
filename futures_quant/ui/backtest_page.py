@@ -2251,21 +2251,48 @@ class BacktestPage(BasePage):
             self.trade_tbl.setUpdatesEnabled(True)
             self.trade_tbl.viewport().update()
 
+    # 指标单位分类（数据准确性）：回测引擎产出的原始指标均为「小数口径」，
+    # 但不同字段语义不同——百分比类需 ×100 加 %，比率类（夏普/盈亏比）是纯数值，
+    # 金额类带千分位，计数类取整。旧实现用 `abs(val) < 1` 猜测单位，会把
+    # sharpe=0.85 显示成 "85.00%"、把亏损超 100% 的 total_return 显示成无 % 小数。
+    _METRIC_PCT_KEYS = frozenset(
+        {"total_return", "annual_return", "max_drawdown", "win_rate", "var_95"}
+    )
+    _METRIC_RATIO_KEYS = frozenset({"sharpe", "profit_factor", "calmar", "sortino"})
+    _METRIC_INT_KEYS = frozenset(
+        {
+            "num_fills",
+            "num_closing_trades",
+            "long_opens",
+            "short_opens",
+            "max_consecutive_loss",
+            "max_consecutive_win",
+        }
+    )
+
     def _fill_metrics(self, m: dict) -> None:
-        """处理fillmetrics。
+        """渲染回测原始指标表（按指标键的单位口径格式化）。
 
         参数:
-            m: dict"""
+            m: dict —— 回测引擎 metrics（total_return 等为小数口径）
+        """
         self.metric_tbl.setRowCount(0)
         prepare_table(self.metric_tbl)
-        items = [(METRIC_LABELS.get(k, k), v) for k, v in m.items()]
+        items = [(k, METRIC_LABELS.get(k, k), v) for k, v in m.items()]
         self.metric_tbl.setRowCount(len(items))
-        for i, (lab, val) in enumerate(items):
+        for i, (key, lab, val) in enumerate(items):
             self.metric_tbl.setItem(i, 0, QTableWidgetItem(lab))
-            if isinstance(val, float) and abs(val) < 1 and "权益" not in lab and "资金" not in lab:
-                txt = _pct(val)
-            elif isinstance(val, float):
-                txt = f"{val:,.2f}"
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                if key in self._METRIC_PCT_KEYS:
+                    txt = _pct(float(val))
+                elif key in self._METRIC_RATIO_KEYS:
+                    txt = f"{val:.2f}"
+                elif key in self._METRIC_INT_KEYS:
+                    txt = f"{int(round(float(val)))}"
+                else:
+                    # 未知键不猜单位：金额/普通数值统一千分位两位小数，
+                    # 宁可少一个 % 也不给出错误口径（新字段应登记到上方集合）。
+                    txt = f"{val:,.2f}"
             else:
                 txt = str(val)
             self.metric_tbl.setItem(i, 1, QTableWidgetItem(txt))
@@ -3742,8 +3769,10 @@ class BacktestCenterPage(BasePage):
             if bo:
                 self._chips["best_fit"].set_value(f"{bo['fitness']:.1f}")
                 tr = (bo.get("metrics") or {}).get("total_return")
+                # 数据准确性修复：红涨绿跌（up=红/down=绿），原写法盈利显绿
+                # 亏损显红，与国内约定及全站 color_pnl 口径相反。
                 self._chips["best_ret"].set_value(
-                    _pct(tr), p["down"] if (tr or 0) >= 0 else p["up"]
+                    _pct(tr), p["up"] if (tr or 0) >= 0 else p["down"]
                 )
             self._update_curves(snap)
             self._fill_population(snap.get("ranked") or [])
@@ -4565,14 +4594,17 @@ class BacktestCenterPage(BasePage):
         self._chips["symbol"].set_value(snap["symbol_name"])
         self._chips["generation"].set_value(f"第 {snap['generation']} 代")
         self._chips["evaluated"].set_value(f"{snap['evaluated_total']:,}")
+        # 盈利策略数是「质量好坏」语义而非涨跌方向，用 success 绿（状态色），
+        # 避免占用 down（下跌绿）造成色彩约定歧义。
         self._chips["profitable"].set_value(
-            str(snap["profitable_total"]), p["down"] if snap["profitable_total"] else ""
+            str(snap["profitable_total"]), p["success"] if snap["profitable_total"] else ""
         )
         bo = snap.get("best_overall")
         if bo:
             self._chips["best_fit"].set_value(f"{bo['fitness']:.1f}")
             tr = (bo["metrics"] or {}).get("total_return")
-            self._chips["best_ret"].set_value(_pct(tr), p["down"] if (tr or 0) >= 0 else p["up"])
+            # 数据准确性修复：红涨绿跌，与 _on_snap_restored 及全站口径一致
+            self._chips["best_ret"].set_value(_pct(tr), p["up"] if (tr or 0) >= 0 else p["down"])
 
         # ---- 资金曲线：当代最优 vs 历史最优 ----
         self._update_curves(snap)

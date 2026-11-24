@@ -1385,12 +1385,15 @@ class ScreeningPage(BasePage):
         # 校准不确定度 → AI 方向标注「置信偏低」（与排行榜 AI方向列口径一致）
         low_conf = self._calib_low_conf(pu)
         ai_dir = "偏多" if pu >= 0.55 else ("偏空" if pu <= 0.45 else "中性")
+        # 数据准确性修复：详情卡与排行榜（_fill_table）同字段必须同口径——
+        # 红涨绿跌：偏多/正收益=up红，偏空/负收益=down绿；旧写法反向。
+        _pal = PALETTE[THEME]
         ai_dir_color = (
-            "#f59e0b"
+            _pal["warning"]
             if low_conf
-            else "#22c55e" if pu >= 0.55 else ("#ef4444" if pu <= 0.45 else "#f59e0b")
+            else _pal["up"] if pu >= 0.55 else (_pal["down"] if pu <= 0.45 else _pal["sub"])
         )
-        exp_color = "#22c55e" if ai_exp >= 0 else "#ef4444"
+        exp_color = _pal["up"] if ai_exp >= 0 else _pal["down"]
         conf_color = "#22c55e" if ai_conf >= 0.65 else "#f59e0b" if ai_conf >= 0.5 else "#ef4444"
         ai_dir_suffix = " <span style='color:#f59e0b'>·置信偏低</span>" if low_conf else ""
         self.tier_label.setText(
