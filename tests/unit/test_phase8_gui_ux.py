@@ -609,3 +609,44 @@ def test_interval_coverage_sample_short_text_and_real_api():
     assert "样本不足" in src
     assert "实测覆盖率" in src
     assert "已结算预测" in src
+
+
+# ─────────────────────────────────────────────────────────────
+# 7. 第 9 期界面简化：回测中心「学习成果」页签顺序与大白话说明
+# ─────────────────────────────────────────────────────────────
+
+def test_backtest_result_tabs_common_first_with_tips(qapp):
+    """学习成果页签必须「常用在前」，且每个页签都有可懂的大白话 tooltip。
+
+    降低普通用户学习成本：默认落在「盈利策略库」（能直接拿到可用结果），
+    进阶分析（种群/因子系列）排后但功能不删。内部代码一律用
+    indexOf(widget) 定位页签，本测试同时锁定该契约不被顺序重构破坏。
+    """
+    from unittest.mock import MagicMock
+    from futures_quant.ui.backtest_page import BacktestCenterPage
+
+    mdm = MagicMock()
+    mdm.universe = [("rb", "螺纹钢", 1, "SHFE", 1000, 1.0)]
+    page = BacktestCenterPage(mdm, None, None, None)
+    try:
+        titles = [page.tabs.tabText(i) for i in range(page.tabs.count())]
+        # 前两位必须是普通用户最常用的结果视图
+        assert titles[0] == "💰 盈利策略库", titles
+        assert titles[1] == "🗂 历史回测记录", titles
+        # 全部页签都有 tooltip，且进阶页签显式标注「进阶」降低误读
+        for i in range(page.tabs.count()):
+            assert page.tabs.tabToolTip(i), f"页签 {titles[i]} 缺少说明"
+        assert "进阶" in page.tabs.tabToolTip(titles.index("🧬 当代种群排行"))
+        # 契约：蒸馏规则/种群表用 widget 定位（跳转逻辑依赖，不依赖固定下标）
+        assert page.tabs.indexOf(page.rules_text) >= 0
+        assert page.tabs.indexOf(page.pop_tbl) >= 0
+    finally:
+        page.close()
+        page.deleteLater()
+        from PyQt6.QtCore import QEvent as _QE
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()
+        import gc as _gc
+        _gc.collect()
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()

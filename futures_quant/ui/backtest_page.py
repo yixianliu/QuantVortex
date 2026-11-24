@@ -2914,6 +2914,9 @@ class BacktestCenterPage(BasePage):
         result_lay.setContentsMargins(10, 8, 10, 8)
         result_lay.setSpacing(8)
         result_lay.addWidget(SectionHeader("学习成果", "#f59e0b"))
+        # 第 9 期界面简化：页签按「普通用户常用在前、进阶分析在后」重排，
+        # 并为每个页签挂大白话悬浮说明（降低学习成本；内部代码一律用
+        # indexOf(widget) 定位页签，不依赖顺序，重排安全）。
         self.tabs = QTabWidget()
 
         # ① 当代种群排行
@@ -2934,7 +2937,7 @@ class BacktestCenterPage(BasePage):
         hh = self.pop_tbl.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.pop_tbl, "🧬 当代种群排行")
+        # （页签统一在下方按「常用在前」顺序注册）
 
         # ② 因子重要性分析（基于当代种群的参数敏感度）
         self.factor_tbl = DataGrid(0, 5)
@@ -2942,11 +2945,11 @@ class BacktestCenterPage(BasePage):
             ["因子名称", "重要性得分", "收益贡献度", "稳定性", "推荐区间"]
         )
         self.factor_tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.factor_tbl, "🔬 因子重要性")
+        # （页签统一在下方注册）
 
         # ③ 因子相关性分析（热力图 + 冗余检测）
         self.factor_corr_tbl = DataGrid(0, 0)
-        self.tabs.addTab(self.factor_corr_tbl, "🔗 因子相关性")
+        # （页签统一在下方注册）
 
         # ④ 因子参数调优界面（自定义参数范围 + 网格搜索）
         self.factor_tune_tbl = DataGrid(0, 6)
@@ -2954,7 +2957,7 @@ class BacktestCenterPage(BasePage):
             ["因子名称", "当前值", "调优范围", "步长", "最优值", "预期提升"]
         )
         self.factor_tune_tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.factor_tune_tbl, "⚙️ 因子参数调优")
+        # （页签统一在下方注册）
 
         # ⑤ 因子绩效监控（历史表现追踪 + 预警）
         self.factor_monitor_tbl = DataGrid(0, 8)
@@ -2973,7 +2976,7 @@ class BacktestCenterPage(BasePage):
         self.factor_monitor_tbl.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-        self.tabs.addTab(self.factor_monitor_tbl, "📊 因子绩效监控")
+        # （页签统一在下方注册）
 
         # ⑥ 盈利策略库（已自动同步 KP预测）
         self.lib_tbl = DataGrid(0, 10, sortable=False)
@@ -2992,7 +2995,7 @@ class BacktestCenterPage(BasePage):
             ]
         )
         self.lib_tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.lib_tbl, "💰 盈利策略库")
+        # （页签统一在下方注册）
 
         # ⑦ 历史回测记录（持久化，重启保留，供查看与对比）
         # R6：第 12 列「操作」挂📊详情按钮（打开绩效归因对话框）
@@ -3016,14 +3019,14 @@ class BacktestCenterPage(BasePage):
         hh2 = self.hist_tbl.horizontalHeader()
         hh2.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         hh2.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.hist_tbl, "🗂 历史回测记录")
+        # （页签统一在下方注册）
 
         # ⑧ 学习日志
         from PyQt6.QtWidgets import QListWidget
 
         self.log_list = QListWidget()
         self.log_list.setWordWrap(True)
-        self.tabs.addTab(self.log_list, "📜 学习日志")
+        # （页签统一在下方注册）
 
         # ⑨ 蒸馏规则（M2-10）：展示由盈利策略库蒸馏出的可读规则文本
         from PyQt6.QtWidgets import QPlainTextEdit
@@ -3031,7 +3034,32 @@ class BacktestCenterPage(BasePage):
         self.rules_text = QPlainTextEdit()
         self.rules_text.setReadOnly(True)
         self.rules_text.setPlaceholderText("点击工具栏「🧪 蒸馏规则」，从盈利策略库生成可读规则集…")
-        self.tabs.addTab(self.rules_text, "📐 蒸馏规则")
+        # （页签统一在下方注册）
+
+        # ---- 页签注册：常用在前（普通用户），进阶分析在后 ----
+        _tab_specs = [
+            (self.lib_tbl, "💰 盈利策略库",
+             "系统自动学习发现的赚钱策略都在这里，可直接查看收益、夏普并一键应用到预测"),
+            (self.hist_tbl, "🗂 历史回测记录",
+             "每次回测的结果档案（重启后仍保留），可点「详情」查看绩效归因、点「复跑」重新验证"),
+            (self.pop_tbl, "🧬 当代种群排行",
+             "进阶：本轮 AI 学习排名的全部候选策略，第一名即最优策略，供了解学习过程"),
+            (self.rules_text, "📐 蒸馏规则",
+             "进阶：把赚钱策略自动翻译成一句句人能读懂的规律"),
+            (self.log_list, "📜 学习日志",
+             "进阶：AI 学习过程的流水记录，排查问题或了解细节时再看"),
+            (self.factor_tbl, "🔬 因子重要性",
+             "进阶：哪些条件对赚钱影响最大，帮你在手动调参时抓重点"),
+            (self.factor_corr_tbl, "🔗 因子相关性",
+             "进阶：检查条件之间是否重复啰嗦（高度相关的因子只留一个更稳健）"),
+            (self.factor_tune_tbl, "⚙️ 因子参数调优",
+             "进阶：手动指定某个条件的搜索范围和步长，让 AI 重点优化它"),
+            (self.factor_monitor_tbl, "📊 因子绩效监控",
+             "进阶：跟踪各因子的历史表现，出现衰减或异常会预警"),
+        ]
+        for _w, _title, _tip in _tab_specs:
+            _idx = self.tabs.addTab(_w, _title)
+            self.tabs.setTabToolTip(_idx, _tip)
         result_lay.addWidget(self.tabs, 2)
         root.addWidget(result_card)
 
