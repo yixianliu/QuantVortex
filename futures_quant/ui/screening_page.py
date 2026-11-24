@@ -398,6 +398,11 @@ def _ai_full_predict(df, symbol: str = "UNKNOWN", period: str = "1m") -> tuple:
     """完整 KP预测，返回 (p_up, expected_return, confidence)。
 
     用于选品页面展示 AI 预期收益和置信度，与预测页联动。
+
+    口径说明（数据准确性）：confidence 是**信号强度启发式**——
+    由方向偏离度 |p_up-0.5| 与预期收益幅度加权合成，**不是**历史命中率
+    校准值。与预测页「校准置信度」（已结算样本的真实命中率口径）含义不同，
+    展示处必须带口径标注，避免用户把两者当同一指标。
     """
     # 构造缓存键：使用数据形状和最后一个索引时间戳（如果可用）
     try:
@@ -716,6 +721,14 @@ class ScreeningPage(BasePage):
             ]
         )
         self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        # 口径标注：AI置信度是信号强度启发式（非历史命中率校准），
+        # 表头 tooltip 说明计算依据，避免与预测页「校准置信度」混淆。
+        _conf_hdr = self.tbl.horizontalHeaderItem(12)
+        if _conf_hdr is not None:
+            _conf_hdr.setToolTip(
+                "信号强度启发值：由方向偏离度与预期收益幅度合成，"
+                "仅供参考排序，不是历史命中率（校准置信度请看预测页）"
+            )
         self.tbl.setColumnWidth(10, 65)
         self.tbl.setColumnWidth(11, 70)
         self.tbl.setColumnWidth(12, 70)
@@ -1408,7 +1421,7 @@ class ScreeningPage(BasePage):
             f" （上涨概率 {pu*100:.0f}%）</p>"
             f"<p style='margin:2px 0'>AI 预期收益："
             f"<b style='color:{exp_color}'>{ai_exp:+.1f}%</b></p>"
-            f"<p style='margin:2px 0'>AI 置信度："
+            f"<p style='margin:2px 0'>AI 置信度（信号强度参考值，非历史命中率）："
             f"<b style='color:{conf_color}'>{ai_conf*100:.0f}%</b></p>"
             f"{('<p style=\'margin:2px 0;color:#f59e0b\'>⚠ 该档概率历史校准样本稀疏，'
                 'AI 方向研判可信度下降，建议结合其他维度谨慎参考。</p>') if low_conf else ''}"
