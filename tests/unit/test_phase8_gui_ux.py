@@ -714,3 +714,50 @@ def test_pnl_color_direction_consistent():
     assert 'ai_col = "#22c55e" if pu >= 0.55' not in src_pg
     # 分桶统计 dict 格式化必崩点已修（v 是 {hits,total,rate}）
     assert "{v:.2f}" not in src_pg
+
+
+# ─────────────────────────────────────────────────────────────
+# 9. 第 9 期界面简化：行情全景页进阶区块默认折叠
+# ─────────────────────────────────────────────────────────────
+
+def test_market_overview_advanced_sections_collapsed(qapp):
+    """行情全景首屏必须聚焦核心信息：基本面/榜单默认折叠、一键展开。
+
+    降低普通用户信息过载：实时行情/市场状态/主力合约/市场全局 KPI
+    始终可见；「基本面关键指标」「榜单」两块进阶内容默认收起，
+    功能零删减（展开后表格与数据完整可见）。
+    """
+    from unittest.mock import MagicMock
+    from futures_quant.ui.market_overview_page import MarketOverviewPage
+
+    page = MarketOverviewPage(MagicMock(), None, None, None)
+    try:
+        page.show()
+        qapp.processEvents()
+        # 核心区始终可见
+        assert page.chips["last"].isVisibleTo(page) is True
+        assert page._kpi.isVisibleTo(page) is True
+        # 进阶区默认折叠，按钮文案正确
+        assert page._fund_body.isVisibleTo(page) is False
+        assert page._rank_body.isVisibleTo(page) is False
+        assert page._fund_toggle.text() == "▸ 展开"
+        # 一键展开/收起行为
+        page._fund_toggle.click()
+        qapp.processEvents()
+        assert page._fund_body.isVisibleTo(page) is True
+        assert page._fund_toggle.text() == "▾ 收起"
+        page._rank_toggle.click()
+        qapp.processEvents()
+        assert page.gain_tbl.isVisibleTo(page) is True
+        # 折叠不影响数据刷新入口存在（表格对象仍在工作区）
+        assert page.sd_tbl is not None and page.sec_tbl is not None
+    finally:
+        page.close()
+        page.deleteLater()
+        from PyQt6.QtCore import QEvent as _QE
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()
+        import gc as _gc
+        _gc.collect()
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()

@@ -54,6 +54,7 @@ from .widgets import (
     ConfidenceBar,
     color_pnl,
     pal,
+    PALETTE,
     ToolBar,
     SectionHeader,
     StatusTile,
@@ -618,7 +619,21 @@ class MarketOverviewPage(BasePage):
         fund_lay = QVBoxLayout(fund_card)
         fund_lay.setContentsMargins(8, 6, 8, 6)
         fund_lay.setSpacing(6)
-        fund_lay.addWidget(self._section_header("基本面关键指标", "#f59e0b"))
+        # 第 9 期界面简化：基本面属进阶分析内容，默认折叠降低首屏信息
+        # 过载；功能零删减，点「▸ 展开」即恢复原有全部内容。
+        fund_head = QHBoxLayout()
+        fund_head.setSpacing(8)
+        fund_head.addWidget(self._section_header("基本面关键指标", "#f59e0b"), 1)
+        self._fund_toggle = self._make_toggle_btn()
+        fund_head.addWidget(self._fund_toggle)
+        fund_lay.addLayout(fund_head)
+        self._fund_body = QWidget()
+        _fb = QVBoxLayout(self._fund_body)
+        _fb.setContentsMargins(0, 0, 0, 0)
+        _fb.setSpacing(6)
+        fund_lay.addWidget(self._fund_body)
+        self._fund_toggle.clicked.connect(
+            lambda: self._on_toggle_section(self._fund_body, self._fund_toggle))
 
         # 核心摘要：突出「增仓首位 / 减仓首位 / 资金净流入首位 / 净增仓品种数」四项最关键数据
         self._fund_kpi = {}
@@ -634,7 +649,7 @@ class MarketOverviewPage(BasePage):
             c.setMinimumHeight(48)
             self._fund_kpi[key] = c
             fk.addWidget(c, 1)
-        fund_lay.addLayout(fk)
+        _fb.addLayout(fk)
 
         b1 = QWidget()
         b1l = QVBoxLayout(b1)
@@ -679,11 +694,13 @@ class MarketOverviewPage(BasePage):
             "板块: {cat}\n净供需: {strength_txt}\n信号: {signal}\n案例: {sample}"
         )
         b2l.addWidget(self.sd_tbl)
-        fund_lay.addWidget(ResponsiveRow(b1, b2))
+        _fb.addWidget(ResponsiveRow(b1, b2))
         bl.addWidget(fund_card)
 
-        # 防止卡片高度不足导致表格内容被截断（行高36px，留出足够空间）
-        fund_card.setMinimumHeight(420)
+        # 防止内容高度不足导致表格被截断（行高36px）——挂在可折叠的
+        # 内容容器上，折叠时卡片自然收缩为一行标题高。
+        self._fund_body.setMinimumHeight(420)
+        self._fund_body.setVisible(False)  # 默认折叠
 
         # 第五部分：榜单（排名列 + 比例条 + 点击表头排序）
         rank_card = QFrame()
@@ -703,16 +720,27 @@ class MarketOverviewPage(BasePage):
             self._section_header("榜单（点击表头可排序，前三名奖牌色）", "#10b981")
         )
         period_layout.addStretch(1)
+        # 第 9 期界面简化：四张榜单表默认折叠（进阶内容），周期选择保留
+        # 在标题行，展开后立即可见所选周期的数据。
+        self._rank_toggle = self._make_toggle_btn()
+        period_layout.addWidget(self._rank_toggle)
         rank_lay.addLayout(period_layout)
+        self._rank_body = QWidget()
+        _rb = QVBoxLayout(self._rank_body)
+        _rb.setContentsMargins(0, 0, 0, 0)
+        _rb.setSpacing(6)
+        rank_lay.addWidget(self._rank_body)
+        self._rank_toggle.clicked.connect(
+            lambda: self._on_toggle_section(self._rank_body, self._rank_toggle))
         self.rank_hint = QLabel()
         self.rank_hint.setObjectName("rank-hint")
         self.rank_hint.setText(
             "领涨 / 领跌 / 资金流向 各取 Top 8 · 板块明细含强弱/资金/品种数 · "
             "点击表头可排序，前三名奖牌色"
         )
-        rank_lay.addWidget(self.rank_hint)
+        _rb.addWidget(self.rank_hint)
         self.rank_count = QLabel("共显示 0 条")
-        rank_lay.addWidget(self.rank_count)
+        _rb.addWidget(self.rank_count)
         g1 = QWidget()
         g1l = QVBoxLayout(g1)
         g1l.setContentsMargins(0, 0, 0, 0)
@@ -741,7 +769,7 @@ class MarketOverviewPage(BasePage):
         self.lag_tbl.set_tooltip_template(
             "合约: {name}\n板块: {category}\n涨跌幅%: {chg:.2f}%\n正值: 上涨 | 负值: 下跌"
         )
-        rank_lay.addWidget(ResponsiveRow(g1, g2))
+        _rb.addWidget(ResponsiveRow(g1, g2))
         rb1 = QWidget()
         rb1l = QVBoxLayout(rb1)
         rb1l.setContentsMargins(0, 0, 0, 0)
@@ -776,13 +804,34 @@ class MarketOverviewPage(BasePage):
         self.sec_tbl.set_tooltip_template(
             "板块: {category}\n平均涨跌: {mean_chg:+.2f}%\n资金净流入: {flow:+.1f}亿元\n涉及品种: {count}只"
         )
-        rank_lay.addWidget(ResponsiveRow(rb1, rb2))
-        # 防止卡片高度不足导致表格内容被截断（行高36px，前3名奖牌色+TOP8列表）
-        rank_card.setMinimumHeight(520)
+        _rb.addWidget(ResponsiveRow(rb1, rb2))
+        # 防止内容高度不足导致表格被截断（行高36px，前3名奖牌色+TOP8列表）
+        self._rank_body.setMinimumHeight(520)
+        self._rank_body.setVisible(False)  # 默认折叠
 
         bl.addWidget(rank_card)
 
         return box
+
+    # ------------------------------------------------------------------
+    # 第 9 期界面简化：进阶区块折叠助手
+    # ------------------------------------------------------------------
+    def _make_toggle_btn(self) -> QPushButton:
+        """创建「展开/收起」切换按钮（flat 风格，与强调色标题栏并排）。"""
+        btn = QPushButton("▸ 展开")
+        btn.setObjectName("collapse-toggle")
+        btn.setFlat(True)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        sub = PALETTE.get(self._theme, pal()).get("sub", "#9a9ab0")
+        btn.setStyleSheet(f"QPushButton#collapse-toggle {{ color: {sub}; border: none; }}")
+        return btn
+
+    @staticmethod
+    def _on_toggle_section(body: QWidget, btn: QPushButton) -> None:
+        """切换进阶区块内容显隐，同步按钮文案（▸ 展开 / ▾ 收起）。"""
+        vis = not body.isVisible()
+        body.setVisible(vis)
+        btn.setText("▾ 收起" if vis else "▸ 展开")
 
     # ------------------------------------------------------------------
     # 区块标题栏（强调色 + 粗体）助手

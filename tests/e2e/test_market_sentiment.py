@@ -233,7 +233,9 @@ def test_theme_switch():
     """验证主题切换后色值正确刷新（不残留旧主题色）。"""
     from PyQt6.QtWidgets import QApplication
     from futures_quant.ui.widgets import RankTable
-    from futures_quant import design_system
+    # 修复存量坏导入：design_system 位于 futures_quant.ui 子包（原写法
+    # from futures_quant import design_system 必抛 ImportError）
+    from futures_quant.ui import design_system
 
     app = make_app()
 
