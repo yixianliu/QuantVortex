@@ -464,7 +464,9 @@ def pytest_addoption(parser):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """打印诊断快照（可选，需 --qv-summary）。"""
+    """记录真实退出码（供 unconfigure 快退用）+ 打印诊断快照（可选）。"""
+    # 第 10 期：pytest_unconfigure 的 Qt 快退需要真实退出码，先存档。
+    session.config._qv_exit_code = int(exitstatus)  # noqa: SLF001
     if session.config.getoption("--qv-summary"):
         paths = getattr(session.config, "_qv_paths", None)
         if paths:
@@ -475,3 +477,48 @@ def pytest_sessionfinish(session, exitstatus):
             print("=" * 60)
         del session.config._qv_summary_printed  # type: ignore[attr-defined]
     return None
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    """Qt 会话快退：绕过解释器 shutdown 与 Qt 静态析构（第 10 期根治）。
+
+    根治 e2e 会话结束崩溃（0xC0000005 / Fatal Python error: Aborted）：
+    faulthandler 取证显示崩溃线程 ``<no Python frame>``——发生在 pytest
+    全部钩子执行完、junitxml 落盘、统计打印**之后**的 CPython finalization
+    / Qt DLL 静态析构阶段。PyQt6 包装对象与 QCoreApplication 单例的析构
+    顺序在 Windows 上不可控，残留顶层窗口 / QGestureManager 单例在析构
+    序列中被访问 → abort。崩溃与测试结果无关（junit 完整），但污染进程
+    退出码，导致验收误报 FAIL。
+
+    本钩子 trylast 注册：其余插件（tmpdir 清理、cacheprovider 等）的
+    unconfigure 全部执行完才轮到此处，随后 flush 输出并以真实退出码
+    ``os._exit`` 终止进程，跳过必崩的 shutdown 阶段。
+
+    安全条件（任一不满足则走正常退出，保持行为可回退）：
+    - 非 pytest-xdist worker（worker 生命周期由主进程管理）；
+    - 存在 QApplication 实例（纯逻辑会话无 Qt，正常退出）；
+    - ``QV_NO_FAST_EXIT=1`` 可全局禁用（调试解释器 shutdown 问题时用）；
+    - sessionfinish 已存档退出码。
+    """
+    if os.environ.get("QV_NO_FAST_EXIT") == "1":
+        return
+    if hasattr(config, "workerinput"):  # xdist worker 不干预
+        return
+    code = getattr(config, "_qv_exit_code", None)
+    if code is None:
+        return
+    try:
+        from PyQt6.QtWidgets import QApplication
+
+        if QApplication.instance() is None:
+            return
+    except Exception:  # noqa: BLE001  # 无 PyQt6 环境走正常退出
+        return
+    # junitxml / 统计输出均已落盘；flush 后直接终止，跳过 Qt 静态析构。
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+    os._exit(code & 0xFF)  # noqa: SLF001 - 有意为之的快退（见 docstring）
