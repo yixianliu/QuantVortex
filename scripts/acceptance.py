@@ -228,12 +228,25 @@ def _pytest_item(name: str, target: str, timeout: int) -> Dict[str, Any]:
     metrics = (f"通过 {parsed['passed']} / 失败 {parsed['failed']} / "
                f"错误 {parsed['errors']} / 跳过 {parsed['skipped']} · {secs:.2f}s")
 
+    # 会话后崩溃识别（第 9 期）：pytest 仅在会话正常结束时写 junitxml。若
+    # junit 完整落盘且 0 失败 0 错误、但进程退出码非零（e2e 实测
+    # -1073741819 = 0xC0000005 访问违例），说明崩溃发生在会话结束之后、
+    # 解释器 teardown 阶段（Windows + PyQt6 静态析构已知问题，见
+    # tests/conftest.py 记载）——测试内容本身全绿，判定以 junit 为准，
+    # 计 PASS 但显式标注警告，不把环境崩溃误报为测试退化。
+    teardown_note = ""
+    if (jr and jr.get("total") and not parsed["failed"]
+            and not parsed["errors"] and code != 0):
+        teardown_note = (f"\n警告：会话结束后进程异常退出（code={code}，疑为 "
+                         f"Windows/Qt 解释器 teardown 崩溃），junit 完整且 "
+                         f"0 失败 0 错误，判定以 junit 为准。")
+
     infra = ("INTERNALERROR" in out) or ("ERROR collecting" in out) or (total == 0)
     if infra:
         return {"name": name, "status": FAIL, "metrics": metrics,
                 "detail": "未能正常收集或执行用例（疑似导入/环境错误），末尾输出：\n"
                           + _tail(out, 15), "seconds": secs}
-    if parsed["failed"] or parsed["errors"] or code != 0:
+    if parsed["failed"] or parsed["errors"] or (code != 0 and not teardown_note):
         cases = parsed["failed_cases"][:15]
         detail = (f"退化：失败 {parsed['failed']} / 错误 {parsed['errors']} "
                   f"（基线为 0 失败 0 错误）。")
@@ -245,7 +258,7 @@ def _pytest_item(name: str, target: str, timeout: int) -> Dict[str, Any]:
         return {"name": name, "status": FAIL, "metrics": metrics,
                 "detail": detail, "seconds": secs}
     return {"name": name, "status": PASS, "metrics": metrics,
-            "detail": "全部用例通过", "seconds": secs}
+            "detail": "全部用例通过" + teardown_note, "seconds": secs}
 
 
 # ---------------------------------------------------------------------------
