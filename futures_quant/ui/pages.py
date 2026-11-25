@@ -556,10 +556,10 @@ class BasePage(QWidget):
     def _bus_unsubscribe(self) -> None:
         """退订全局事件总线中由本页面注册的回调（修复 qFatal(0xC0000409)）.
 
-        bus（core.events）为全局单例，本方法不改动 core 层，仅从私有 ``_listeners``
-        中移除本页面保存的 handler（backtest_page / predict_ops_page 以捕获 self 的
-        lambda/绑定方法订阅）。页面析构后若不退订，publish 会调用已析构页面的回调
-        → use-after-free → 累积 Qt 堆损坏 → qFatal(0xC0000409)。
+        bus（core.events）为全局单例，页面析构后若不退订，publish 会调用
+        已析构页面的回调 → use-after-free → 累积 Qt 堆损坏 → qFatal。
+        第 9 期：core.events 已提供公开 unsubscribe API，替换原先直接操作
+        总线私有 ``_listeners`` 的绕行写法（行为等价，不再耦合内部结构）。
         """
         try:
             _bh = getattr(self, "_bus_handler", None)
@@ -568,14 +568,7 @@ class BasePage(QWidget):
             from ..core.events import bus as _EBUS
 
             for _evt in ("prediction.created", "backtest.completed"):
-                _list = getattr(_EBUS, "_listeners", None)
-                if not _list:
-                    continue
-                _lst = _list.get(_evt)
-                if _lst:
-                    _list[_evt] = [h for h in _lst if h is not _bh]
-                    if not _list[_evt]:
-                        _list.pop(_evt, None)
+                _EBUS.unsubscribe(_evt, _bh)
             self._bus_handler = None
         except Exception:  # noqa: BLE001
             pass

@@ -351,18 +351,13 @@ class BacktestPage(BasePage):
         self._kpi_frames: dict = {}
         self._kpi_labels: dict = {}
         self._kpi_titles: dict = {}
-        # M3.5：订阅全局事件总线，预测产出时即时消费待验证信号（预测→回测闭环）
-        # 修复 qFatal(0xC0000409)：保存 handler 引用，析构时退订（bus 为全局单例，
-        # 若不退订，lambda 捕获 self，页面析构后总线仍持有，publish 会调用已析构
-        # 页面的 _sync_from_prediction_bus → use-after-free → qFatal）。
-        self._bus_handler = None
-        try:
-            from ..core.events import bus as _EBUS
-
-            self._bus_handler = lambda *_a: self._sync_from_prediction_bus()
-            _EBUS.subscribe("prediction.created", self._bus_handler)
-        except Exception:  # noqa: BLE001
-            pass
+        # 第 9 期修复（e2e test_eventbus_wiring 稳定失败根因）：此处原有
+        # 「订阅 prediction.created → self._sync_from_prediction_bus」的
+        # M3.5 代码，但该方法只定义在 BacktestCenterPage——BacktestPage
+        # 触发事件必抛 AttributeError；且注释声称的「析构时退订」从未实现，
+        # 全局总线会长期持有已析构页面（use-after-free 隐患）。整段移除。
+        # 预测→回测闭环仍由 BacktestCenterPage 在页面激活/手动回测入口处
+        # 直接调用 _sync_from_prediction_bus，功能无损。
         self._build()
 
     # ------------------------------------------------------------------
