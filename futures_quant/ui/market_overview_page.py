@@ -633,7 +633,7 @@ class MarketOverviewPage(BasePage):
         _fb.setSpacing(6)
         fund_lay.addWidget(self._fund_body)
         self._fund_toggle.clicked.connect(
-            lambda: self._on_toggle_section(self._fund_body, self._fund_toggle))
+            lambda: self._on_toggle_section(self._fund_body, self._fund_toggle, "fund"))
 
         # 核心摘要：突出「增仓首位 / 减仓首位 / 资金净流入首位 / 净增仓品种数」四项最关键数据
         self._fund_kpi = {}
@@ -731,7 +731,7 @@ class MarketOverviewPage(BasePage):
         _rb.setSpacing(6)
         rank_lay.addWidget(self._rank_body)
         self._rank_toggle.clicked.connect(
-            lambda: self._on_toggle_section(self._rank_body, self._rank_toggle))
+            lambda: self._on_toggle_section(self._rank_body, self._rank_toggle, "rank"))
         self.rank_hint = QLabel()
         self.rank_hint.setObjectName("rank-hint")
         self.rank_hint.setText(
@@ -811,6 +811,9 @@ class MarketOverviewPage(BasePage):
 
         bl.addWidget(rank_card)
 
+        # 恢复上次会话的展开/收起偏好（无记录时保持默认折叠）
+        self._restore_section_states()
+
         return box
 
     # ------------------------------------------------------------------
@@ -826,12 +829,39 @@ class MarketOverviewPage(BasePage):
         btn.setStyleSheet(f"QPushButton#collapse-toggle {{ color: {sub}; border: none; }}")
         return btn
 
-    @staticmethod
-    def _on_toggle_section(body: QWidget, btn: QPushButton) -> None:
-        """切换进阶区块内容显隐，同步按钮文案（▸ 展开 / ▾ 收起）。"""
+    def _on_toggle_section(self, body: QWidget, btn: QPushButton, key: str) -> None:
+        """切换进阶区块内容显隐，同步按钮文案并持久化到会话状态。
+
+        展开/收起偏好写入 ``session_state.json``（market_overview_sections），
+        重启后保持用户上次的阅读布局；session 缺失（测试/独立使用）时
+        静默跳过持久化，仅影响本会话。
+        """
         vis = not body.isVisible()
         body.setVisible(vis)
         btn.setText("▾ 收起" if vis else "▸ 展开")
+        if self.session is not None:
+            try:
+                st = dict(self.session.get("market_overview_sections", {}) or {})
+                st[key] = bool(vis)
+                self.session.set("market_overview_sections", st)
+            except Exception:  # noqa: BLE001  持久化失败不影响界面行为
+                pass
+
+    def _restore_section_states(self) -> None:
+        """启动时恢复上次会话的进阶区块展开偏好（默认折叠）。"""
+        if self.session is None:
+            return
+        try:
+            st = self.session.get("market_overview_sections", {}) or {}
+        except Exception:  # noqa: BLE001
+            return
+        for body, btn, key in (
+            (self._fund_body, self._fund_toggle, "fund"),
+            (self._rank_body, self._rank_toggle, "rank"),
+        ):
+            expanded = bool(st.get(key, False))
+            body.setVisible(expanded)
+            btn.setText("▾ 收起" if expanded else "▸ 展开")
 
     # ------------------------------------------------------------------
     # 区块标题栏（强调色 + 粗体）助手

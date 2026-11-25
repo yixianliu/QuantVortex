@@ -761,3 +761,48 @@ def test_market_overview_advanced_sections_collapsed(qapp):
         _gc.collect()
         qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
         qapp.processEvents()
+
+
+def test_market_overview_collapse_state_persisted(qapp, tmp_path):
+    """展开/收起偏好必须持久化到会话状态，重启（新页面实例）后保持。"""
+    from unittest.mock import MagicMock
+    from PyQt6.QtCore import QEvent as _QE
+    from futures_quant.storage.config_manager import SessionState
+    from futures_quant.ui.market_overview_page import MarketOverviewPage
+
+    def _dispose(widget):
+        widget.close()
+        widget.deleteLater()
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()
+        import gc as _gc
+        _gc.collect()
+        qapp.sendPostedEvents(None, _QE.Type.DeferredDelete)
+        qapp.processEvents()
+
+    session = SessionState(path=str(tmp_path / "session_state.json"))
+
+    # 第一轮：用户展开基本面、展开后又收起榜单
+    page = MarketOverviewPage(MagicMock(), None, None, session)
+    try:
+        page.show()
+        qapp.processEvents()
+        page._fund_toggle.click()
+        page._rank_toggle.click()
+        page._rank_toggle.click()
+        st = session.get("market_overview_sections", {})
+        assert st.get("fund") is True and st.get("rank") is False, st
+    finally:
+        _dispose(page)
+
+    # 第二轮（模拟重启）：同一 session 新建页面实例，应恢复上次布局
+    page2 = MarketOverviewPage(MagicMock(), None, None, session)
+    try:
+        page2.show()
+        qapp.processEvents()
+        assert page2._fund_body.isVisibleTo(page2) is True
+        assert page2._fund_toggle.text() == "▾ 收起"
+        assert page2._rank_body.isVisibleTo(page2) is False
+        assert page2._rank_toggle.text() == "▸ 展开"
+    finally:
+        _dispose(page2)
