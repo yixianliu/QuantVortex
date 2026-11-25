@@ -1706,6 +1706,11 @@ class MainWindow(QMainWindow):
         from PyQt6.QtGui import QPalette, QColor
 
         bg = pal()["bg"]
+        # 第 9 期修复：加载占位符的 inline 背景在构建时写死当时主题，
+        # 主题切换若不刷新会在 light 下残留深色 #1e1e2e（light e2e 冒烟检出）。
+        # 注意：首屏初始化完成后占位可能被置 None，判空而非仅 hasattr。
+        if getattr(self, "_loading_placeholder", None) is not None:
+            self._loading_placeholder.setStyleSheet("background: %s;" % bg)
         pal_color = QColor(bg)
         palette = self.palette()
         palette.setColor(QPalette.ColorRole.Window, pal_color)
