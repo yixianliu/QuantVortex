@@ -65,6 +65,22 @@ def test_sharpe_beats_random():
     print(f"夏普 OK: policy={res['sharpe']:.3f} random={res['random_baseline_sharpe']:.3f}")
 
 
+def test_same_seed_deterministic():
+    """数据准确性契约：同 seed 两次训练结果必须逐位一致。
+
+    回归背景：_NumpyPolicy.sample 与 torch 路径 act 曾用无种子
+    np.random.default_rng() 每步新建 RNG，seed 形同虚设，全量 e2e
+    中本用例曾随机失败（夏普 -23 未过基线 4.83）。
+    """
+    n_state = 6
+    kw = dict(n_state=n_state, n_epochs=10, steps_per_epoch=100, seed=7)
+    r1 = PPO(**kw).train(_make_env(n_state, reward_rule="plus"))
+    r2 = PPO(**kw).train(_make_env(n_state, reward_rule="plus"))
+    assert r1["sharpe"] == r2["sharpe"], (
+        f"同 seed 结果漂移：{r1['sharpe']} vs {r2['sharpe']}——存在未固定随机源")
+    print(f"确定性 OK: sharpe={r1['sharpe']:.6f}")
+
+
 def test_flat_reward_sharpe_near_zero():
     """无奖励环境夏普应接近 0（无套利机会）。"""
     n_state = 5

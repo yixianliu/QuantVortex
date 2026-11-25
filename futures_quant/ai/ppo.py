@@ -39,8 +39,11 @@ class _NumpyPolicy:
     """
 
     def __init__(self, n_state: int, lr: float = 1e-2, seed: int = 42):
-        rng = np.random.default_rng(seed)
-        self.W = rng.normal(0, 0.05, size=(n_state, N_ACT)).astype(float)
+        # 数据准确性修复：rng 必须持久化——旧写法每次 sample 新建无种子
+        # default_rng()，动作采样完全不受 seed 控制，训练结果不可复现
+        # （实测同 seed 两次运行夏普 -23 与 +4 随机漂移）。
+        self._rng = np.random.default_rng(seed)
+        self.W = self._rng.normal(0, 0.05, size=(n_state, N_ACT)).astype(float)
         self.b = np.zeros(N_ACT)
         self.lr = lr
 
@@ -55,7 +58,7 @@ class _NumpyPolicy:
 
     def sample(self, s: np.ndarray) -> int:
         p = self.probs(s)[0]
-        return int(np.random.default_rng().choice(N_ACT, p=p))
+        return int(self._rng.choice(N_ACT, p=p))
 
     def update(self, s: np.ndarray, a: int, G_t: float, baseline_G: float) -> None:
         """一步 REINFORCE 梯度：W += lr * (G_t - baseline_G) * (e_a - p) @ s。
@@ -122,7 +125,11 @@ class PPO:
         self.steps_per_epoch = steps_per_epoch
         self.seed = seed
         self.backend = "torch" if HAS_TORCH else "numpy"
+        # 数据准确性修复：torch 路径同样受 seed 控制——初始化前固定
+        # torch 种子，动作采样用持久 rng（原每步新建无种子 default_rng）。
+        self._rng = np.random.default_rng(seed + 1)
         if HAS_TORCH:
+            torch.manual_seed(seed)
             self._actor = _TorchPolicy(n_state)
             self._opt = torch.optim.Adam(self._actor.parameters(), lr=lr)
         else:
@@ -135,7 +142,7 @@ class PPO:
             with torch.no_grad():
                 a_logit, _ = self._actor(torch.from_numpy(state).float().unsqueeze(0))
                 probs = torch.softmax(a_logit, dim=-1).squeeze(0).numpy()
-            return int(np.random.default_rng().choice(N_ACT, p=probs))
+            return int(self._rng.choice(N_ACT, p=probs))
         return self._actor.sample(state)
 
     def action_value(self, state: np.ndarray) -> int:
